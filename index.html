@@ -307,10 +307,10 @@
   </div>
 
   <nav class="tabs" role="tablist" id="tabs">
-    <button class="tab active" role="tab" data-station="NYK">Penn Station</button>
-    <button class="tab"        role="tab" data-station="GCT">Grand Central</button>
-    <button class="tab"        role="tab" data-station="JAM">Jamaica</button>
-    <button class="tab"        role="tab" data-station="ATL">Atlantic Terminal</button>
+    <button class="tab active" role="tab" data-station="NYK" data-slug="penn-station">Penn Station</button>
+    <button class="tab"        role="tab" data-station="GCT" data-slug="grand-central">Grand Central</button>
+    <button class="tab"        role="tab" data-station="JAM" data-slug="jamaica">Jamaica</button>
+    <button class="tab"        role="tab" data-station="ATL" data-slug="atlantic-terminal">Atlantic Terminal</button>
   </nav>
 
   <div class="board" role="region" aria-label="Departure board">
@@ -533,14 +533,30 @@
     }
 
 
-    document.querySelectorAll('.tab').forEach(tab => {
+    // Each station has its own URL hash (e.g. #jamaica) so a refresh or shared
+    // link stays on that station. No hash (or an unknown one) means Penn Station.
+    const tabs = Array.from(document.querySelectorAll('.tab'));
+
+    function tabFromHash() {
+      const slug = decodeURIComponent(location.hash.slice(1)).toLowerCase();
+      return tabs.find(t => t.dataset.slug === slug) || tabs[0];
+    }
+
+    function showTab(tab) {
+      tabs.forEach(t => t.classList.toggle('active', t === tab));
+      loadStation(tab.dataset.station);
+      resetCountdown();
+    }
+
+    tabs.forEach(tab => {
       tab.addEventListener('click', () => {
-        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
-        loadStation(tab.dataset.station);
-        resetCountdown();
+        if (tab === tabFromHash() && location.hash) return;
+        location.hash = tab.dataset.slug;   // triggers hashchange -> showTab
       });
     });
+
+    // Handles tab clicks plus the browser's back/forward buttons.
+    window.addEventListener('hashchange', () => showTab(tabFromHash()));
 
     function updateClock() {
       const now = new Date();
@@ -564,7 +580,7 @@
       countdownEl.textContent = countdown;
     }, 1000);
 
-    loadStation('NYK');
+    showTab(tabFromHash());
   </script>
 
 </body>

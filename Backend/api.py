@@ -8,12 +8,11 @@ Endpoints:
 from __future__ import annotations
 
 import sqlite3
-from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from predictor import predict
@@ -21,15 +20,24 @@ from predictor import predict
 DB_PATH = Path("lirr.db")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    app.state.conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-    app.state.conn.row_factory = sqlite3.Row
-    yield
-    app.state.conn.close()
+def get_conn():
+    """One read-only connection per request.
+
+    FastAPI runs sync endpoints on a thread pool, so a single shared
+    connection gets used by many threads at once. SQLite connections are
+    not safe for that: it corrupts the connection's state (wrong/empty
+    results) and eventually segfaults the process. Opening a connection is
+    cheap, so each request gets its own.
+    """
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        yield conn
+    finally:
+        conn.close()
 
 
-app = FastAPI(title="LIRR Track Predictor", lifespan=lifespan)
+app = FastAPI(title="LIRR Track Predictor")
 
 app.add_middleware(
     CORSMiddleware,
@@ -40,8 +48,7 @@ app.add_middleware(
 
 
 @app.get("/health")
-def health():
-    conn = app.state.conn
+def health(conn: sqlite3.Connection = Depends(get_conn)):
     row = conn.execute(
         "SELECT COUNT(*) AS n, MAX(observed_at) AS latest FROM events"
     ).fetchone()
@@ -59,8 +66,9 @@ def health():
 def predict_endpoint(
     station: str = Query(..., description="station code, e.g. NYK"),
     train_num: str = Query(..., description="train number, e.g. 868"),
+    conn: sqlite3.Connection = Depends(get_conn),
 ):
-    p = predict(app.state.conn, train_num, station.upper())
+    p = predict(conn, train_num, station.upper())
     return asdict(p)
 
 
@@ -69,13 +77,14 @@ def upcoming(
     station: str = Query(..., description="station code"),
     limit: int = Query(10, ge=1, le=30),
     window_hours: int = Query(2, ge=1, le=6),
+    conn: sqlite3.Connection = Depends(get_conn),
 ):
     """Predictions for trains departing the station in the next `window_hours`."""
     station = station.upper()
     now = int(datetime.now().timestamp())
     end = now + window_hours * 3600
 
-    trips = app.state.conn.execute(
+    trips = conn.execute(
         """
         SELECT DISTINCT train_num, scheduled_departure
         FROM trips
@@ -89,6 +98,6 @@ def upcoming(
 
     results = []
     for row in trips:
-        p = predict(app.state.conn, row["train_num"], station, row["scheduled_departure"])
+        p = predict(conn, row["train_num"], station, row["scheduled_departure"])
         results.append(asdict(p))
     return {"station": station, "count": len(results), "predictions": results}
